@@ -8,7 +8,7 @@ on:
       manifest_branch:
         description: 'Branch of the LineageOS manifest to use (e.g., lineage-14.1)'
         required: true
-        default: 'lineage-14.1'
+        default: 'cm-14.1'
       device_branch:
         description: 'Branch of device/samsung/hero2qltechn to sync'
         required: true
@@ -65,7 +65,7 @@ jobs:
         working-directory: lineage
         run: |
           # Initialise the repo without shallow clone to avoid git fetch errors for tags/branches
-          repo init -u https://github.com/LineageOS/android.git -b ${{ inputs.manifest_branch }}
+          repo init -u https://github.com/LineageOS/android.git -b ${{ inputs.manifest_branch }} --no-tags
 
       # Add device tree and TWRP tree to local_manifests
       - name: Add device tree manifest entry

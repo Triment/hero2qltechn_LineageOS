@@ -33,6 +33,8 @@ jobs:
       CCACHE_MAXSIZE: 100G
     steps:
       - name: Install required packages
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
           apt-get update && apt-get install -y \
             openjdk-8-jdk \

@@ -8,7 +8,7 @@ on:
       manifest_branch:
         description: 'Branch of the LineageOS manifest to use (e.g., lineage-14.1)'
         required: true
-        default: 'cm-14.1'
+        default: 'lineage-15.1'
       device_branch:
         description: 'Branch of device/samsung/hero2qltechn to sync'
         required: true
@@ -84,6 +84,8 @@ jobs:
             <project name="device/samsung/hero2qltechn" path="device/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="lineage" />
             <project name="vendor/samsung/hero2qltechn" path="vendor/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="lineage" />
             <project name="twrp/device/samsung/hero2qltechn" path="twrp/device/samsung/hero2qltechn" revision="${{ inputs.twrp_branch }}" remote="lineage" />
+            <!-- Ensure core build repository is present -->
+            <project name="build" path="build" revision="${{ inputs.manifest_branch }}" remote="lineage" />
             <!-- Remove problematic external prebuilt repos -->
             <remove-project name="android_external_chromium-webview_prebuilt_arm" />
             <remove-project name="android_external_chromium-webview_prebuilt_arm64" />

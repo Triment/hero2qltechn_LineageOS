@@ -72,8 +72,8 @@ jobs:
           cat > .repo/local_manifests/hero2qltechn.xml << 'XMLEOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <manifest>
-            <remote name="github" fetch="https://github.com/" />
-            <project name="davecotefilm/lineage_android_device_samsung_hero2qltechn" path="device/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="github" />
+            <remote name="hero2qltechn-gh" fetch="https://github.com/" />
+            <project name="davecotefilm/lineage_android_device_samsung_hero2qltechn" path="device/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="hero2qltechn-gh" />
             <!-- Remove problematic chromium-webview prebuilt repos -->
             <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm" />
             <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm64" />

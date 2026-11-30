@@ -98,6 +98,7 @@ jobs:
           repo sync -c -j$(nproc) --no-clone-bundle --no-tags --force-sync 2>&1 | tee /tmp/sync.log
 
       - name: Source build environment
+        shell: bash
         working-directory: lineage
         run: |
           source build/envsetup.sh

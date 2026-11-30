@@ -28,6 +28,7 @@ jobs:
     env:
       # Android build environment variables (adjust if needed)
       LC_ALL: C
+      USER: root
       USE_CCACHE: 1
       CCACHE_DIR: /tmp/ccache
       CCACHE_MAXSIZE: 100G

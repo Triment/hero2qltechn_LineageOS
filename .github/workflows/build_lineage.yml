@@ -78,8 +78,10 @@ jobs:
             <project name="vendor/samsung/hero2qltechn" path="vendor/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="lineage" />
             <project name="twrp/device/samsung/hero2qltechn" path="twrp/device/samsung/hero2qltechn" revision="${{ inputs.twrp_branch }}" remote="lineage" />
             <!-- Remove problematic external prebuilt repos -->
+            <remove-project name="android_external_chromium-webview_prebuilt_arm" />
             <remove-project name="android_external_chromium-webview_prebuilt_arm64" />
             <remove-project name="android_external_chromium-webview_prebuilt_x86" />
+            <remove-project name="android_external_chromium-webview_prebuilt_x86_64" />
           </manifest>
           EOF
 

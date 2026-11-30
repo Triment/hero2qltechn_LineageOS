@@ -205,6 +205,16 @@ jobs:
               git clone --depth=1 "$VENDOR_URL" vendor/samsung/hero2qltechn
             fi
           fi
+          # Remove deprecated CM13 overlay keys absent from cm-14.1 frameworks/base
+          python3 -c '
+          import re
+          cfg = "device/samsung/hero2qltechn/overlay/frameworks/base/core/res/res/values/config.xml"
+          with open(cfg, "r") as f:
+              text = f.read()
+          text = re.sub(r"[ \t]*<string name=\"config_deviceKeyHandler(?:Lib|Class)\"[^>]*>.*?</string>\n?", "", text)
+          with open(cfg, "w") as f:
+              f.write(text)
+          '
           source build/envsetup.sh
           lunch lineage_hero2qltechn-userdebug
 

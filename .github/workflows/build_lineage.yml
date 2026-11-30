@@ -1,0 +1,117 @@
+# .github/workflows/build_lineage.yml
+
+name: Build LineageOS 14.1 for hero2qltechn
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_branch:
+        description: 'Branch of the LineageOS manifest to use (e.g., lineage-14.1)'
+        required: true
+        default: 'lineage-14.1'
+      device_branch:
+        description: 'Branch of device/samsung/hero2qltechn to sync'
+        required: true
+        default: 'android-14.1'
+      twrp_branch:
+        description: 'Branch of twrp_hero2qltechn to sync'
+        required: true
+        default: 'twrp-14.1'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      # Use an Ubuntu image with required packages pre‑installed for Android builds
+      image: ubuntu:20.04
+      options: --privileged # needed for ccache and ulimit adjustments
+    env:
+      # Android build environment variables (adjust if needed)
+      LC_ALL: C
+      USE_CCACHE: 1
+      CCACHE_DIR: /tmp/ccache
+      CCACHE_MAXSIZE: 100G
+    steps:
+      - name: Install required packages
+        run: |
+          apt-get update && apt-get install -y \
+            openjdk-8-jdk \
+            git gnupg flex bison gperf zip curl zlib1g-dev \
+            gcc-multilib g++-multilib libc6-dev-i386 libncurses5-dev \
+            x11proto-core-dev libx11-dev libreadline6-dev libgl1-mesa-dev \
+            libxml2-utils xsltproc unzip python3 python2 wget ccache
+
+      - name: Set up ccache
+        run: |
+          mkdir -p $CCACHE_DIR
+          ccache -M $CCACHE_MAXSIZE
+          ulimit -n 65536
+
+      - name: Checkout LineageOS manifest repository
+        uses: actions/checkout@v4
+        with:
+          repository: LineageOS/android
+          ref: ${{ inputs.manifest_branch }}
+          path: lineage
+
+      - name: Install repo tool
+        run: |
+          curl https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
+          chmod a+x /usr/local/bin/repo
+
+      - name: Initialise repo
+        working-directory: lineage
+        run: |
+          repo init -u https://github.com/LineageOS/android.git -b ${{ inputs.manifest_branch }} --depth=1
+
+      # Add device tree and TWRP tree to local_manifests
+      - name: Add device tree manifest entry
+        run: |
+          mkdir -p .repo/local_manifests
+          cat > .repo/local_manifests/hero2qltechn.xml <<'EOF'
+          <manifest>
+            <remote name="lineage" fetch="https://github.com/LineageOS" />
+            <project name="device/samsung/hero2qltechn" path="device/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="lineage" />
+            <project name="vendor/samsung/hero2qltechn" path="vendor/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="lineage" />
+            <project name="twrp/device/samsung/hero2qltechn" path="twrp/device/samsung/hero2qltechn" revision="${{ inputs.twrp_branch }}" remote="lineage" />
+          </manifest>
+          EOF
+
+      - name: Sync source code
+        working-directory: lineage
+        run: |
+          repo sync -c -j$(nproc) --no-clone-bundle --no-tags --force-sync 2>&1 | tee /tmp/sync.log
+
+      - name: Source build environment
+        working-directory: lineage
+        run: |
+          source build/envsetup.sh
+          # List lunch targets and pick the correct one automatically
+          lunch $(./build/tools/lunch combo | grep hero2qltechn | head -n1)
+
+      - name: Build ROM (bacon)
+        working-directory: lineage
+        run: |
+          mka bacon -j$(nproc) 2>&1 | tee /tmp/build.log
+
+      - name: Archive build artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage-hero2qltechn-zip
+          path: lineage/out/target/product/hero2qltechn/*.zip
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            /tmp/sync.log
+            /tmp/build.log
+
+      - name: Show SHA256 of generated zip(s)
+        if: success()
+        run: |
+          cd lineage/out/target/product/hero2qltechn
+          for f in *.zip; do sha256sum "$f"; done

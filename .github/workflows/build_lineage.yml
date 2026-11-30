@@ -75,10 +75,7 @@ jobs:
             <remote name="hero2qltechn-remote" fetch="https://github.com/" />
             <project name="LineageOS/android_device_samsung_hero2qltechn" path="device/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="hero2qltechn-remote" />
             <project name="LineageOS/android_vendor_samsung_hero2qltechn" path="vendor/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="hero2qltechn-remote" />
-            <!-- Remove problematic chromium-webview prebuilt repos -->
-            <remove-project name="platform/external/chromium-webview" />
-            <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm" />
-            <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm64" />
+            <!-- Remove problematic chromium-webview prebuilt repos (x86 only, arm/arm64 are fine) -->
             <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86" />
             <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86_64" />
           </manifest>

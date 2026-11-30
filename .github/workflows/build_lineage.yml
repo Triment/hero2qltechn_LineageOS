@@ -91,25 +91,36 @@ jobs:
             exit 1
           }
 
-      - name: Source build environment
-        shell: bash
+      - name: Verify device tree synced
         working-directory: lineage
         run: |
-          echo "Current directory: $(pwd)"
-          echo "Listing top‑level files:" && ls -1
-          if [ -f build/envsetup.sh ]; then
-            echo "Found build/envsetup.sh, proceeding..."
-            source build/envsetup.sh
-            # List lunch targets and pick the correct one automatically
-            lunch $(./build/tools/lunch combo | grep hero2qltechn | head -n1)
+          echo "=== Checking device tree ==="
+          if [ -d device/samsung/hero2qltechn ]; then
+            echo "Device tree found:"
+            ls device/samsung/hero2qltechn/
           else
-            echo "ERROR: build/envsetup.sh not found. Repo may be incomplete."
+            echo "ERROR: device/samsung/hero2qltechn not found!"
+            echo "Local manifests content:"
+            cat .repo/local_manifests/hero2qltechn.xml
+            echo "Repo sync log (last 50 lines):"
+            tail -50 /tmp/sync.log
             exit 1
           fi
 
-      - name: Build ROM (bacon)
+      - name: Source build environment and lunch
+        shell: bash
         working-directory: lineage
         run: |
+          source build/envsetup.sh
+          # Directly specify the lunch target for LineageOS
+          lunch lineage_hero2qltechn-userdebug
+
+      - name: Build ROM (bacon)
+        shell: bash
+        working-directory: lineage
+        run: |
+          source build/envsetup.sh
+          lunch lineage_hero2qltechn-userdebug
           mka bacon -j$(nproc) 2>&1 | tee /tmp/build.log
 
       - name: Archive build artifacts

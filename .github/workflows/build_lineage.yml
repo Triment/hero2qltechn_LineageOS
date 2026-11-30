@@ -64,7 +64,8 @@ jobs:
       - name: Initialise repo
         working-directory: lineage
         run: |
-          repo init -u https://github.com/LineageOS/android.git -b ${{ inputs.manifest_branch }} --depth=1
+          # Initialise the repo without shallow clone to avoid git fetch errors for tags/branches
+          repo init -u https://github.com/LineageOS/android.git -b ${{ inputs.manifest_branch }}
 
       # Add device tree and TWRP tree to local_manifests
       - name: Add device tree manifest entry

@@ -120,8 +120,34 @@ jobs:
           if [ ! -f device/samsung/hero2qltechn/AndroidProducts.mk ] && [ -f device/samsung/hero2qltechn/lineage.mk ]; then
             echo 'PRODUCT_MAKEFILES := $(LOCAL_DIR)/lineage.mk' > device/samsung/hero2qltechn/AndroidProducts.mk
           fi
+          # Fetch davecotefilm's kernel source (contains lineage_hero2qltechn_defconfig)
+          if [ ! -d kernel/samsung/msm8996 ]; then
+            KERNEL_URL="https://github.com/davecotefilm/android_kernel_samsung_msm8996.git"
+            for br in "${{ inputs.device_branch }}" LineageOS-14.1 cm-14.1 lineage-15.1; do
+              if git ls-remote --heads "$KERNEL_URL" "$br" | grep -q "$br"; then
+                echo "Cloning kernel branch: $br"
+                git clone --depth=1 -b "$br" "$KERNEL_URL" kernel/samsung/msm8996
+                break
+              fi
+            done
+            if [ ! -d kernel/samsung/msm8996 ]; then
+              echo "Cloning kernel default branch"
+              git clone --depth=1 "$KERNEL_URL" kernel/samsung/msm8996
+            fi
+          fi
+          # cm-14.1 roomservice.py reads cm.dependencies instead of lineage.dependencies
+          if [ ! -f device/samsung/hero2qltechn/cm.dependencies ] && [ -f device/samsung/hero2qltechn/lineage.dependencies ]; then
+            python -c '
+          import json
+          with open("device/samsung/hero2qltechn/lineage.dependencies") as f:
+              deps = json.load(f)
+          deps = [d for d in deps if d.get("target_path") != "kernel/samsung/msm8996"]
+          with open("device/samsung/hero2qltechn/cm.dependencies", "w") as f:
+              json.dump(deps, f, indent=2)
+          '
+          fi
           source build/envsetup.sh
-          # breakfast runs roomservice.py for lineage.dependencies, then lunches the target
+          # breakfast runs roomservice.py for dependencies, then lunches the target
           breakfast hero2qltechn || lunch lineage_hero2qltechn-userdebug
 
       - name: Build ROM (bacon)

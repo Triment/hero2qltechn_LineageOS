@@ -194,22 +194,34 @@ jobs:
               if os.path.exists(path):
                   load_deps(path)
           '
-          # Ensure chromium-webview arm/arm64 prebuilts are properly checked out (LFS workaround for repo sync)
+          # Ensure chromium-webview arm/arm64 prebuilts are real APKs (not Git LFS pointers)
           for arch in arm arm64; do
-            if [ ! -f "external/chromium-webview/prebuilt/$arch/webview.apk" ]; then
-              echo "webview.apk missing for $arch, cloning directly..."
-              rm -rf "external/chromium-webview/prebuilt/$arch"
+            WV_DIR="external/chromium-webview/prebuilt/$arch"
+            WV_APK="$WV_DIR/webview.apk"
+            if [ -d "$WV_DIR" ] && ! unzip -tq "$WV_APK" >/dev/null 2>&1; then
+              echo "$WV_APK is missing or not a valid zip, attempting git lfs pull..."
+              (cd "$WV_DIR" && git lfs pull) || true
+            fi
+            if ! unzip -tq "$WV_APK" >/dev/null 2>&1; then
+              echo "$WV_APK still invalid, cloning directly with branch fallback..."
               WV_URL="https://github.com/LineageOS/android_external_chromium-webview_prebuilt_${arch}.git"
-              for br in "${{ inputs.manifest_branch }}" cm-14.1 lineage-15.1; do
+              for br in "${{ inputs.manifest_branch }}" cm-14.1 lineage-15.1 lineage-16.0 lineage-17.1; do
                 if git ls-remote --heads "$WV_URL" "$br" | grep -q "$br"; then
-                  git clone --depth=1 -b "$br" "$WV_URL" "external/chromium-webview/prebuilt/$arch"
-                  break
+                  rm -rf "$WV_DIR"
+                  git clone --depth=1 -b "$br" "$WV_URL" "$WV_DIR" || continue
+                  (cd "$WV_DIR" && git lfs pull) || true
+                  if unzip -tq "$WV_APK" >/dev/null 2>&1; then
+                    echo "Successfully fetched valid $WV_APK from branch $br"
+                    break
+                  fi
                 fi
               done
-              if [ ! -d "external/chromium-webview/prebuilt/$arch" ]; then
-                git clone --depth=1 "$WV_URL" "external/chromium-webview/prebuilt/$arch"
-              fi
-              ls -lh "external/chromium-webview/prebuilt/$arch/webview.apk"
+            fi
+            if ! unzip -tq "$WV_APK" >/dev/null 2>&1; then
+              echo "ERROR: $WV_APK is still not a valid zip/APK:"
+              ls -lh "$WV_APK" || true
+              head -n 5 "$WV_APK" || true
+              exit 1
             fi
           done
           # Fetch proprietary vendor blobs for hero2qltechn

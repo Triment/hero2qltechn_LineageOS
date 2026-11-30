@@ -12,7 +12,7 @@ on:
       device_branch:
         description: 'Branch of device/samsung/hero2qltechn to sync'
         required: true
-        default: 'android-14.1'
+        default: 'LineageOS-14.1'
       twrp_branch:
         description: 'Branch of twrp_hero2qltechn to sync'
         required: true
@@ -64,18 +64,19 @@ jobs:
           cd lineage
           repo init -u https://github.com/LineageOS/android.git -b ${{ inputs.manifest_branch }} --no-tags --depth=1
 
-      # Add device tree and TWRP tree to local_manifests
-      - name: Add device tree manifest entry
+      # Add local_manifests for device tree and chromium-webview overrides
+      - name: Add local manifest overrides
         working-directory: lineage
         run: |
           mkdir -p .repo/local_manifests
           cat > .repo/local_manifests/hero2qltechn.xml << 'XMLEOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <manifest>
-            <remote name="hero2qltechn-remote" fetch="https://github.com/" />
-            <project name="LineageOS/android_device_samsung_hero2qltechn" path="device/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="hero2qltechn-remote" />
-            <project name="LineageOS/android_vendor_samsung_hero2qltechn" path="vendor/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="hero2qltechn-remote" />
-            <!-- Remove problematic chromium-webview prebuilt repos (x86 only, arm/arm64 are fine) -->
+            <remote name="github" fetch="https://github.com/" />
+            <project name="davecotefilm/lineage_android_device_samsung_hero2qltechn" path="device/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="github" />
+            <!-- Remove problematic chromium-webview prebuilt repos -->
+            <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm" />
+            <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm64" />
             <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86" />
             <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86_64" />
           </manifest>
@@ -115,8 +116,8 @@ jobs:
         working-directory: lineage
         run: |
           source build/envsetup.sh
-          # Directly specify the lunch target for LineageOS
-          lunch lineage_hero2qltechn-userdebug
+          # breakfast runs roomservice.py for lineage.dependencies, then lunches the target
+          breakfast hero2qltechn || lunch lineage_hero2qltechn-userdebug
 
       - name: Build ROM (bacon)
         shell: bash

@@ -49,49 +49,47 @@ jobs:
           ccache -M $CCACHE_MAXSIZE
           ulimit -n 65536
 
-      - name: Checkout LineageOS manifest repository
-        uses: actions/checkout@v4
-        with:
-          repository: LineageOS/android
-          ref: ${{ inputs.manifest_branch }}
-          path: lineage
-
       - name: Install repo tool
         run: |
           curl https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
           chmod a+x /usr/local/bin/repo
+          # Configure git identity (required by repo)
+          git config --global user.email "builder@github-actions"
+          git config --global user.name "GitHub Actions Builder"
+          git config --global color.ui false
 
       - name: Initialise repo
-        working-directory: lineage
         run: |
-          # Initialise the repo without shallow clone to avoid git fetch errors for tags/branches
-          repo init -u https://github.com/LineageOS/android.git -b ${{ inputs.manifest_branch }} --no-tags
+          mkdir -p lineage
+          cd lineage
+          repo init -u https://github.com/LineageOS/android.git -b ${{ inputs.manifest_branch }} --no-tags --depth=1
 
       # Add device tree and TWRP tree to local_manifests
       - name: Add device tree manifest entry
         working-directory: lineage
         run: |
           mkdir -p .repo/local_manifests
-          cat > .repo/local_manifests/hero2qltechn.xml <<'EOF'
+          cat > .repo/local_manifests/hero2qltechn.xml << 'XMLEOF'
+          <?xml version="1.0" encoding="UTF-8"?>
           <manifest>
-            <remote name="lineage" fetch="https://github.com/LineageOS" />
-            <project name="device/samsung/hero2qltechn" path="device/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="lineage" />
-            <project name="vendor/samsung/hero2qltechn" path="vendor/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="lineage" />
-            <project name="twrp/device/samsung/hero2qltechn" path="twrp/device/samsung/hero2qltechn" revision="${{ inputs.twrp_branch }}" remote="lineage" />
-            <!-- Ensure core build repository is present -->
-            <project name="build" path="build" revision="${{ inputs.manifest_branch }}" remote="lineage" />
-            <!-- Remove problematic external prebuilt repos -->
-            <remove-project name="android_external_chromium-webview_prebuilt_arm" />
-            <remove-project name="android_external_chromium-webview_prebuilt_arm64" />
-            <remove-project name="android_external_chromium-webview_prebuilt_x86" />
-            <remove-project name="android_external_chromium-webview_prebuilt_x86_64" />
+            <remote name="hero2qltechn-remote" fetch="https://github.com/" />
+            <project name="LineageOS/android_device_samsung_hero2qltechn" path="device/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="hero2qltechn-remote" />
+            <project name="LineageOS/android_vendor_samsung_hero2qltechn" path="vendor/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="hero2qltechn-remote" />
           </manifest>
-          EOF
+          XMLEOF
 
       - name: Sync source code
         working-directory: lineage
         run: |
           repo sync -c -j$(nproc) --no-clone-bundle --no-tags --force-sync 2>&1 | tee /tmp/sync.log
+          # Verify critical directories exist after sync
+          echo "=== Verifying sync ==="
+          ls -d build/ build/envsetup.sh frameworks/ 2>&1 || {
+            echo "FATAL: repo sync did not fetch the full source tree."
+            echo "Top-level contents:"
+            ls -1
+            exit 1
+          }
 
       - name: Source build environment
         shell: bash

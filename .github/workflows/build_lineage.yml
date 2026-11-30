@@ -172,6 +172,24 @@ jobs:
                   print("WARNING: Could not find matching branch for " + url + ", trying default branch")
                   subprocess.call(["git", "clone", "--depth=1", url, path])
           '
+          # Ensure chromium-webview arm/arm64 prebuilts are properly checked out (LFS workaround for repo sync)
+          for arch in arm arm64; do
+            if [ ! -f "external/chromium-webview/prebuilt/$arch/webview.apk" ]; then
+              echo "webview.apk missing for $arch, cloning directly..."
+              rm -rf "external/chromium-webview/prebuilt/$arch"
+              WV_URL="https://github.com/LineageOS/android_external_chromium-webview_prebuilt_${arch}.git"
+              for br in "${{ inputs.manifest_branch }}" cm-14.1 lineage-15.1; do
+                if git ls-remote --heads "$WV_URL" "$br" | grep -q "$br"; then
+                  git clone --depth=1 -b "$br" "$WV_URL" "external/chromium-webview/prebuilt/$arch"
+                  break
+                fi
+              done
+              if [ ! -d "external/chromium-webview/prebuilt/$arch" ]; then
+                git clone --depth=1 "$WV_URL" "external/chromium-webview/prebuilt/$arch"
+              fi
+              ls -lh "external/chromium-webview/prebuilt/$arch/webview.apk"
+            fi
+          done
           source build/envsetup.sh
           lunch lineage_hero2qltechn-userdebug
 

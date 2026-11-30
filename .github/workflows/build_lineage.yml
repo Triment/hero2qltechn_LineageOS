@@ -148,20 +148,33 @@ jobs:
               exit 1
             fi
           fi
-          # cm-14.1 roomservice.py reads cm.dependencies instead of lineage.dependencies
-          if [ ! -f device/samsung/hero2qltechn/cm.dependencies ] && [ -f device/samsung/hero2qltechn/lineage.dependencies ]; then
-            python -c '
-          import json
+          # Sync remaining repos from lineage.dependencies directly with branch fallback
+          python3 -c '
+          import json, os, subprocess
           with open("device/samsung/hero2qltechn/lineage.dependencies") as f:
               deps = json.load(f)
-          deps = [d for d in deps if d.get("target_path") != "kernel/samsung/msm8996"]
-          with open("device/samsung/hero2qltechn/cm.dependencies", "w") as f:
-              json.dump(deps, f, indent=2)
+          manifest_br = "${{ inputs.manifest_branch }}"
+          for d in deps:
+              repo = d["repository"]
+              path = d["target_path"]
+              if os.path.exists(path):
+                  print("Already exists: " + path)
+                  continue
+              url = "https://github.com/LineageOS/" + repo + ".git"
+              cloned = False
+              for br in [manifest_br, "cm-14.1", "lineage-15.1"]:
+                  res = subprocess.run(["git", "ls-remote", "--heads", url, br], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                  if br.encode() in res.stdout:
+                      print("Cloning " + url + " (" + br + ") -> " + path)
+                      subprocess.check_call(["git", "clone", "--depth=1", "-b", br, url, path])
+                      cloned = True
+                      break
+              if not cloned:
+                  print("WARNING: Could not find matching branch for " + url + ", trying default branch")
+                  subprocess.call(["git", "clone", "--depth=1", url, path])
           '
-          fi
           source build/envsetup.sh
-          # breakfast runs roomservice.py for dependencies, then lunches the target
-          breakfast hero2qltechn || lunch lineage_hero2qltechn-userdebug
+          lunch lineage_hero2qltechn-userdebug
 
       - name: Build ROM (bacon)
         shell: bash

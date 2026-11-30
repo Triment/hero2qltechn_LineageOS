@@ -66,6 +66,13 @@ jobs:
         run: |
           # Initialise the repo without shallow clone to avoid git fetch errors for tags/branches
           repo init -u https://github.com/LineageOS/android.git -b ${{ inputs.manifest_branch }} --no-tags
+     
+      - name: Clean previous repo state (if any)
+        run: |
+          if [ -d lineage/.repo ]; then
+            echo "Removing stale .repo directory ..."
+            rm -rf lineage/.repo
+          fi
 
       # Add device tree and TWRP tree to local_manifests
       - name: Add device tree manifest entry

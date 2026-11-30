@@ -101,9 +101,17 @@ jobs:
         shell: bash
         working-directory: lineage
         run: |
-          source build/envsetup.sh
-          # List lunch targets and pick the correct one automatically
-          lunch $(./build/tools/lunch combo | grep hero2qltechn | head -n1)
+          echo "Current directory: $(pwd)"
+          echo "Listing top‑level files:" && ls -1
+          if [ -f build/envsetup.sh ]; then
+            echo "Found build/envsetup.sh, proceeding..."
+            source build/envsetup.sh
+            # List lunch targets and pick the correct one automatically
+            lunch $(./build/tools/lunch combo | grep hero2qltechn | head -n1)
+          else
+            echo "ERROR: build/envsetup.sh not found. Repo may be incomplete."
+            exit 1
+          fi
 
       - name: Build ROM (bacon)
         working-directory: lineage

@@ -135,6 +135,19 @@ jobs:
               git clone --depth=1 "$KERNEL_URL" kernel/samsung/msm8996
             fi
           fi
+          # Ensure TARGET_KERNEL_CONFIG (lineage_hero2qltechn_defconfig) exists
+          if [ ! -f kernel/samsung/msm8996/arch/arm64/configs/lineage_hero2qltechn_defconfig ]; then
+            echo "lineage_hero2qltechn_defconfig not found, checking available configs..."
+            ls kernel/samsung/msm8996/arch/arm64/configs/ | grep -iE 'hero|msm8996' || true
+            FOUND_CFG=$(find kernel/samsung/msm8996/arch/arm64/configs -maxdepth 1 -type f \( -name '*hero2qltechn*defconfig' -o -name '*hero2qlte*defconfig' -o -name '*hero*defconfig' \) | sort | head -n1)
+            if [ -n "$FOUND_CFG" ]; then
+              echo "Using fallback defconfig: $FOUND_CFG"
+              cp "$FOUND_CFG" kernel/samsung/msm8996/arch/arm64/configs/lineage_hero2qltechn_defconfig
+            else
+              echo "ERROR: No hero* defconfig found in kernel/samsung/msm8996/arch/arm64/configs/"
+              exit 1
+            fi
+          fi
           # cm-14.1 roomservice.py reads cm.dependencies instead of lineage.dependencies
           if [ ! -f device/samsung/hero2qltechn/cm.dependencies ] && [ -f device/samsung/hero2qltechn/lineage.dependencies ]; then
             python -c '

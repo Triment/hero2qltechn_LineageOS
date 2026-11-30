@@ -190,6 +190,21 @@ jobs:
               ls -lh "external/chromium-webview/prebuilt/$arch/webview.apk"
             fi
           done
+          # Fetch proprietary vendor blobs for hero2qltechn
+          if [ ! -d vendor/samsung/hero2qltechn ]; then
+            VENDOR_URL="https://github.com/pharra/android_vendor_samsung_hero2qltechn.git"
+            for br in "${{ inputs.device_branch }}" LineageOS-14.1 cm-14.1 lineage-14.1; do
+              if git ls-remote --heads "$VENDOR_URL" "$br" | grep -q "$br"; then
+                echo "Cloning vendor branch: $br"
+                git clone --depth=1 -b "$br" "$VENDOR_URL" vendor/samsung/hero2qltechn
+                break
+              fi
+            done
+            if [ ! -d vendor/samsung/hero2qltechn ]; then
+              echo "Cloning vendor default branch"
+              git clone --depth=1 "$VENDOR_URL" vendor/samsung/hero2qltechn
+            fi
+          fi
           source build/envsetup.sh
           lunch lineage_hero2qltechn-userdebug
 

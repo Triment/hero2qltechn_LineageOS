@@ -302,12 +302,22 @@ jobs:
           export NO_PROXY="localhost,127.0.0.1,::1"
           source build/envsetup.sh
           lunch lineage_hero2qltechn-userdebug
+          # Jack refuses to start unless the home directory and its state are private.
+          # GitHub Actions containers mount /github/home with mode 705 by default.
+          JACK_HOME="${HOME:-/github/home}"
+          mkdir -p "$JACK_HOME/.jack-server"
+          chmod 700 "$JACK_HOME" "$JACK_HOME/.jack-server"
+          find "$JACK_HOME/.jack-server" -type f -exec chmod 600 {} +
+          echo "Jack home permissions:"
+          ls -ld "$JACK_HOME" "$JACK_HOME/.jack-server"
           # Pre-start Jack server cleanly and dump log if it fails
           prebuilts/sdk/tools/jack-admin kill-server || true
           prebuilts/sdk/tools/jack-admin install-server prebuilts/sdk/tools/jack-launcher.jar prebuilts/sdk/tools/jack-server-4.8.ALPHA.jar || true
+          chmod 700 "$JACK_HOME" "$JACK_HOME/.jack-server"
+          find "$JACK_HOME/.jack-server" -type f -exec chmod 600 {} +
           if ! prebuilts/sdk/tools/jack-admin start-server; then
             echo "=== Jack server failed to start, logs: ==="
-            cat /github/home/.jack-server/logs/* || true
+            cat "$JACK_HOME"/.jack-server/logs/* || true
             exit 1
           fi
           JOBS=$(($(nproc) > 1 ? $(nproc) - 1 : 1))

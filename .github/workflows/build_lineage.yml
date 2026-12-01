@@ -20,7 +20,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     container:
       # Use an Ubuntu image with required packages pre‑installed for Android builds
       image: ubuntu:20.04

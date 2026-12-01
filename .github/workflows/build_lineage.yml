@@ -298,8 +298,18 @@ jobs:
         shell: bash
         working-directory: lineage
         run: |
+          export no_proxy="localhost,127.0.0.1,::1"
+          export NO_PROXY="localhost,127.0.0.1,::1"
           source build/envsetup.sh
           lunch lineage_hero2qltechn-userdebug
+          # Pre-start Jack server cleanly and dump log if it fails
+          prebuilts/sdk/tools/jack-admin kill-server || true
+          prebuilts/sdk/tools/jack-admin install-server prebuilts/sdk/tools/jack-launcher.jar prebuilts/sdk/tools/jack-server-4.8.ALPHA.jar || true
+          if ! prebuilts/sdk/tools/jack-admin start-server; then
+            echo "=== Jack server failed to start, logs: ==="
+            cat /github/home/.jack-server/logs/* || true
+            exit 1
+          fi
           JOBS=$(($(nproc) > 1 ? $(nproc) - 1 : 1))
           echo "Building with -j$JOBS (total cores: $(nproc))"
           set -o pipefail

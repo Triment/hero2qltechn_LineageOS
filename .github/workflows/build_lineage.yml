@@ -17,10 +17,16 @@ on:
         description: 'Branch of twrp_hero2qltechn to sync'
         required: true
         default: 'twrp-14.1'
+      skip_sync:
+        description: 'Skip repo init/sync and reuse existing source & out/ for incremental build'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build:
     runs-on: self-hosted
+    timeout-minutes: 360
     container:
       # Use an Ubuntu image with required packages pre‑installed for Android builds
       image: ubuntu:20.04
@@ -30,7 +36,7 @@ jobs:
       LC_ALL: C
       USER: root
       USE_CCACHE: 1
-      CCACHE_DIR: /tmp/ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 100G
       JACK_SERVER_VM_ARGUMENTS: "-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4g"
     steps:
@@ -66,6 +72,7 @@ jobs:
           git lfs install
 
       - name: Initialise repo
+        if: ${{ !inputs.skip_sync }}
         run: |
           mkdir -p lineage
           cd lineage
@@ -73,6 +80,7 @@ jobs:
 
       # Add local_manifests for device tree and chromium-webview overrides
       - name: Add local manifest overrides
+        if: ${{ !inputs.skip_sync }}
         working-directory: lineage
         run: |
           mkdir -p .repo/local_manifests
@@ -88,6 +96,7 @@ jobs:
           XMLEOF
 
       - name: Sync source code
+        if: ${{ !inputs.skip_sync }}
         working-directory: lineage
         run: |
           repo sync -c -j$(nproc) --no-clone-bundle --no-tags --force-sync 2>&1 | tee /tmp/sync.log
@@ -245,9 +254,10 @@ jobs:
           cfg = "device/samsung/hero2qltechn/overlay/frameworks/base/core/res/res/values/config.xml"
           with open(cfg, "r") as f:
               text = f.read()
-          text = re.sub(r"[ \t]*<string name=\"config_deviceKeyHandler(?:Lib|Class)\"[^>]*>.*?</string>\n?", "", text)
-          with open(cfg, "w") as f:
-              f.write(text)
+          new_text = re.sub(r"[ \t]*<string name=\"config_deviceKeyHandler(?:Lib|Class)\"[^>]*>.*?</string>\n?", "", text)
+          if new_text != text:
+              with open(cfg, "w") as f:
+                  f.write(new_text)
           '
           # Patch KeyHandler.java for cm-14.1 DeviceKeyHandler.handleKeyEvent returning KeyEvent instead of boolean
           python3 -c '
@@ -283,7 +293,10 @@ jobs:
         run: |
           source build/envsetup.sh
           lunch lineage_hero2qltechn-userdebug
-          mka bacon -j$(nproc) 2>&1 | tee /tmp/build.log
+          JOBS=$(($(nproc) > 1 ? $(nproc) - 1 : 1))
+          echo "Building with -j$JOBS (total cores: $(nproc))"
+          set -o pipefail
+          mka bacon -j"$JOBS" 2>&1 | tee /tmp/build.log
 
       - name: Archive build artifacts
         if: success()

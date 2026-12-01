@@ -249,6 +249,31 @@ jobs:
           with open(cfg, "w") as f:
               f.write(text)
           '
+          # Patch KeyHandler.java for cm-14.1 DeviceKeyHandler.handleKeyEvent returning KeyEvent instead of boolean
+          python3 -c '
+          kh = "device/samsung/hero2qltechn/keyhandler/src/com/cyanogenmod/settings/device/KeyHandler.java"
+          with open(kh, "r") as f:
+              text = f.read()
+          if "public boolean handleKeyEvent(KeyEvent event)" in text:
+              text = text.replace(
+                  "public boolean handleKeyEvent(KeyEvent event) {",
+                  "public KeyEvent handleKeyEvent(KeyEvent event) {"
+              ).replace(
+                  "        if (!hasSetupCompleted()) {\n            return false;\n        }",
+                  "        if (!hasSetupCompleted()) {\n            return event;\n        }"
+              ).replace(
+                  "                return virtualKeysEnabled;",
+                  "                return virtualKeysEnabled ? null : event;"
+              ).replace(
+                  "                return sScreenTurnedOn &&\n                        (virtualKeysEnabled || fingerprintHomeButtonEnabled);",
+                  "                return (sScreenTurnedOn && (virtualKeysEnabled || fingerprintHomeButtonEnabled)) ? null : event;"
+              ).replace(
+                  "        return false;\n    }",
+                  "        return event;\n    }"
+              )
+              with open(kh, "w") as f:
+                  f.write(text)
+          '
           source build/envsetup.sh
           lunch lineage_hero2qltechn-userdebug
 

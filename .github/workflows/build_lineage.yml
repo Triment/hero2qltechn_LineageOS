@@ -39,11 +39,14 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 100G
       JACK_SERVER_VM_ARGUMENTS: "-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4g"
+      REPO_URL: "https://mirrors.tuna.tsinghua.edu.cn/git/git-repo"
     steps:
       - name: Install required packages
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
+          # Use Tsinghua TUNA mirror for Ubuntu 20.04 APT packages
+          sed -i 's@//.*archive.ubuntu.com@//mirrors.tuna.tsinghua.edu.cn@g; s@//.*security.ubuntu.com@//mirrors.tuna.tsinghua.edu.cn@g' /etc/apt/sources.list
           apt-get update && apt-get install -y \
             bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
             git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
@@ -63,12 +66,16 @@ jobs:
 
       - name: Install repo tool
         run: |
-          curl https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
+          curl -fL https://mirrors.tuna.tsinghua.edu.cn/git/git-repo -o /usr/local/bin/repo || \
+            curl -fL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
           chmod a+x /usr/local/bin/repo
           # Configure git identity (required by repo)
           git config --global user.email "builder@github-actions"
           git config --global user.name "GitHub Actions Builder"
           git config --global color.ui false
+          # Redirect AOSP and git-repo to Tsinghua TUNA mirrors
+          git config --global url."https://mirrors.tuna.tsinghua.edu.cn/git/AOSP/".insteadOf "https://android.googlesource.com/"
+          git config --global url."https://mirrors.tuna.tsinghua.edu.cn/git/git-repo".insteadOf "https://gerrit.googlesource.com/git-repo"
           git lfs install
 
       - name: Initialise repo

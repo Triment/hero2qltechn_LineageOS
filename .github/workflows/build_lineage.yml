@@ -25,7 +25,7 @@ on:
 
 jobs:
   build:
-    runs-on: self-hosted
+    runs-on: max
     timeout-minutes: 360
     container:
       # Use an Ubuntu image with required packages pre‑installed for Android builds

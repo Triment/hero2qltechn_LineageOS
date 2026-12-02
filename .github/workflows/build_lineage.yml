@@ -39,7 +39,15 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 100G
       JACK_SERVER_VM_ARGUMENTS: "-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4g"
-      REPO_URL: "https://gitee.com/oschina/repo.git"
+      REPO_URL: "https://gerrit.googlesource.com/git-repo"
+      HTTP_PROXY: "http://10.156.3.121:7890"
+      HTTPS_PROXY: "http://10.156.3.121:7890"
+      ALL_PROXY: "http://10.156.3.121:7890"
+      http_proxy: "http://10.156.3.121:7890"
+      https_proxy: "http://10.156.3.121:7890"
+      all_proxy: "http://10.156.3.121:7890"
+      NO_PROXY: "localhost,127.0.0.1,::1,10.156.3.121"
+      no_proxy: "localhost,127.0.0.1,::1,10.156.3.121"
     steps:
       - name: Install required packages
         env:
@@ -48,10 +56,12 @@ jobs:
           if command -v make >/dev/null && command -v javac >/dev/null && command -v git-lfs >/dev/null && command -v ccache >/dev/null; then
             echo "All required packages already pre-installed in image, skipping apt-get."
           else
-            # Use Aliyun mirror and persist .deb archives on host workspace for fast re-runs
+            # Use the official Ubuntu repositories through the host proxy and persist
+            # .deb archives on host workspace for fast re-runs
             APT_CACHE="${{ github.workspace }}/.apt-cache"
             mkdir -p "$APT_CACHE/partial"
-            sed -i 's@//.*archive.ubuntu.com@//mirrors.aliyun.com@g; s@//.*security.ubuntu.com@//mirrors.aliyun.com@g' /etc/apt/sources.list
+            printf 'Acquire::http::Proxy "%s";\nAcquire::https::Proxy "%s";\n' \
+              "$HTTP_PROXY" "$HTTPS_PROXY" > /etc/apt/apt.conf.d/99proxy
             apt-get update && apt-get install -y \
               -o dir::cache::archives="$APT_CACHE" \
               -o APT::Keep-Downloaded-Packages=true \
@@ -76,8 +86,7 @@ jobs:
         run: |
           mkdir -p "${{ github.workspace }}/.bin"
           if [ ! -s "${{ github.workspace }}/.bin/repo" ]; then
-            curl -fL https://gitee.com/oschina/repo/raw/fork_flow/repo-py3 -o "${{ github.workspace }}/.bin/repo" || \
-              curl -fL https://storage.googleapis.com/git-repo-downloads/repo -o "${{ github.workspace }}/.bin/repo"
+            curl -fL https://storage.googleapis.com/git-repo-downloads/repo -o "${{ github.workspace }}/.bin/repo"
           fi
           cp "${{ github.workspace }}/.bin/repo" /usr/local/bin/repo
           chmod a+x /usr/local/bin/repo
@@ -85,9 +94,11 @@ jobs:
           git config --global user.email "builder@github-actions"
           git config --global user.name "GitHub Actions Builder"
           git config --global color.ui false
-          # Redirect AOSP to USTC mirror and git-repo to Gitee mirror
-          git config --global url."https://mirrors.ustc.edu.cn/aosp/".insteadOf "https://android.googlesource.com/"
-          git config --global url."https://gitee.com/oschina/repo.git".insteadOf "https://gerrit.googlesource.com/git-repo"
+          # Route all Git traffic through the host proxy; use upstream URLs directly.
+          git config --global http.proxy "$HTTP_PROXY"
+          git config --global https.proxy "$HTTPS_PROXY"
+          git config --global --unset-all url."https://mirrors.ustc.edu.cn/aosp/".insteadOf || true
+          git config --global --unset-all url."https://gitee.com/oschina/repo.git".insteadOf || true
           git lfs install
 
       - name: Initialise repo
@@ -310,8 +321,6 @@ jobs:
         shell: bash
         working-directory: lineage
         run: |
-          export no_proxy="localhost,127.0.0.1,::1"
-          export NO_PROXY="localhost,127.0.0.1,::1"
           source build/envsetup.sh
           lunch lineage_hero2qltechn-userdebug
           # Jack refuses to start unless the home directory and its state are private.

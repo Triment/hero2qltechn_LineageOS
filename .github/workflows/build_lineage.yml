@@ -312,7 +312,9 @@ jobs:
           ls -ld "$JACK_HOME" "$JACK_HOME/.jack-server"
           # Pre-start Jack server cleanly and dump log if it fails
           prebuilts/sdk/tools/jack-admin kill-server || true
-          prebuilts/sdk/tools/jack-admin install-server prebuilts/sdk/tools/jack-launcher.jar prebuilts/sdk/tools/jack-server-4.8.ALPHA.jar || true
+          rm -rf /github/home/.jack-server /github/home/.jack-settings
+          prebuilts/sdk/tools/jack-admin install-server prebuilts/sdk/tools/jack-launcher.jar prebuilts/sdk/tools/jack-server-4.8.ALPHA.jar
+          mkdir -p /github/home/.jack-server/logs
           chmod 700 "$JACK_HOME" "$JACK_HOME/.jack-server"
           find "$JACK_HOME/.jack-server" -type f -exec chmod 600 {} +
           if ! prebuilts/sdk/tools/jack-admin start-server; then

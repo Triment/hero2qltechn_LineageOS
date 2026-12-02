@@ -44,6 +44,8 @@ jobs:
       HTTPS_PROXY: "http://10.156.3.121:7890"
       ALL_PROXY: "http://10.156.3.121:7890"
       NO_PROXY: "localhost,127.0.0.1,::1,10.156.3.121"
+      REPO_SYNC_JOBS: "16"
+      REPO_SYNC_ATTEMPTS: "5"
     steps:
       - name: Install required packages
         env:
@@ -95,7 +97,7 @@ jobs:
           git config --global https.proxy "$HTTPS_PROXY"
           git config --global --unset-all url."https://mirrors.ustc.edu.cn/aosp/".insteadOf || true
           git config --global --unset-all url."https://gitee.com/oschina/repo.git".insteadOf || true
-          git lfs install
+          git lfs install --skip-repo || git lfs install
 
       - name: Initialise repo
         if: ${{ !inputs.skip_sync }}
@@ -124,8 +126,38 @@ jobs:
       - name: Sync source code
         if: ${{ !inputs.skip_sync }}
         working-directory: lineage
+        shell: bash
         run: |
-          repo sync -c -j$(nproc) --no-clone-bundle --no-tags --force-sync 2>&1 | tee /tmp/sync.log
+          set -euo pipefail
+
+          cleanup_stale_git_locks() {
+            echo "=== Removing stale Git lock files ==="
+            find .repo -type f -name '*.lock' -print -delete 2>/dev/null || true
+          }
+
+          : > /tmp/sync.log
+          cleanup_stale_git_locks
+
+          for attempt in $(seq 1 "$REPO_SYNC_ATTEMPTS"); do
+            echo "=== repo sync attempt ${attempt}/${REPO_SYNC_ATTEMPTS} (jobs=${REPO_SYNC_JOBS}) ===" | tee -a /tmp/sync.log
+            if repo sync -c -j"$REPO_SYNC_JOBS" --retry-fetches=5 --no-clone-bundle --no-tags --fail-fast 2>&1 | tee -a /tmp/sync.log; then
+              echo "=== repo sync completed ===" | tee -a /tmp/sync.log
+              break
+            else
+              sync_status=$?
+            fi
+
+            if [ "$attempt" -ge "$REPO_SYNC_ATTEMPTS" ]; then
+              echo "FATAL: repo sync failed after ${REPO_SYNC_ATTEMPTS} attempts (exit ${sync_status})" | tee -a /tmp/sync.log
+              exit "$sync_status"
+            fi
+
+            delay=$((60 * attempt))
+            echo "repo sync failed (exit ${sync_status}); cleaning locks and retrying in ${delay}s..." | tee -a /tmp/sync.log
+            cleanup_stale_git_locks
+            sleep "$delay"
+          done
+
           # Verify critical directories exist after sync
           echo "=== Verifying sync ==="
           ls -d build/ build/envsetup.sh frameworks/ 2>&1 || {
@@ -339,7 +371,11 @@ jobs:
             cat "$JACK_HOME"/.jack-server/logs/* || true
             exit 1
           fi
-          JOBS=$(($(nproc) > 1 ? $(nproc) - 1 : 1))
+          CPU_COUNT=$(nproc)
+          JOBS=$((CPU_COUNT / 2))
+          if [ "$JOBS" -lt 1 ]; then
+            JOBS=1
+          fi
           echo "Building with -j$JOBS (total cores: $(nproc))"
           set -o pipefail
           mka bacon -j"$JOBS" 2>&1 | tee /tmp/build.log

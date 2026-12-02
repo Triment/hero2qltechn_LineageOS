@@ -39,21 +39,29 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 100G
       JACK_SERVER_VM_ARGUMENTS: "-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4g"
-      REPO_URL: "https://mirrors.ustc.edu.cn/git-repo"
+      REPO_URL: "https://gitee.com/oschina/repo.git"
     steps:
       - name: Install required packages
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          # Use Aliyun mirror for Ubuntu 20.04 APT packages
-          sed -i 's@//.*archive.ubuntu.com@//mirrors.aliyun.com@g; s@//.*security.ubuntu.com@//mirrors.aliyun.com@g' /etc/apt/sources.list
-          apt-get update && apt-get install -y \
-            bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
-            git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
-            lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libtinfo5 libsdl1.2-dev libssl-dev \
-            libwxgtk3.0-gtk3-dev libxml2 libxml2-utils lzop pngcrush rsync \
-            schedtool squashfs-tools xsltproc zip zlib1g-dev \
-            openjdk-8-jdk python3 python2 wget unzip
+          if command -v make >/dev/null && command -v javac >/dev/null && command -v git-lfs >/dev/null && command -v ccache >/dev/null; then
+            echo "All required packages already pre-installed in image, skipping apt-get."
+          else
+            # Use Aliyun mirror and persist .deb archives on host workspace for fast re-runs
+            APT_CACHE="${{ github.workspace }}/.apt-cache"
+            mkdir -p "$APT_CACHE/partial"
+            sed -i 's@//.*archive.ubuntu.com@//mirrors.aliyun.com@g; s@//.*security.ubuntu.com@//mirrors.aliyun.com@g' /etc/apt/sources.list
+            apt-get update && apt-get install -y \
+              -o dir::cache::archives="$APT_CACHE" \
+              -o APT::Keep-Downloaded-Packages=true \
+              bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
+              git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
+              lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libtinfo5 libsdl1.2-dev libssl-dev \
+              libwxgtk3.0-gtk3-dev libxml2 libxml2-utils lzop pngcrush rsync \
+              schedtool squashfs-tools xsltproc zip zlib1g-dev \
+              openjdk-8-jdk python3 python2 wget unzip
+          fi
           ln -sf /usr/bin/python2 /usr/bin/python
           # Allow TLSv1/TLSv1.1 for Android 7.1 Jack server on OpenJDK 8
           sed -i -E 's/\bTLSv1(\.1)?,\s*//g' /etc/java-8-openjdk/security/java.security
@@ -66,16 +74,20 @@ jobs:
 
       - name: Install repo tool
         run: |
-          curl -fL https://mirrors.ustc.edu.cn/git-repo -o /usr/local/bin/repo || \
-            curl -fL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          mkdir -p "${{ github.workspace }}/.bin"
+          if [ ! -s "${{ github.workspace }}/.bin/repo" ]; then
+            curl -fL https://gitee.com/oschina/repo/raw/fork_flow/repo-py3 -o "${{ github.workspace }}/.bin/repo" || \
+              curl -fL https://storage.googleapis.com/git-repo-downloads/repo -o "${{ github.workspace }}/.bin/repo"
+          fi
+          cp "${{ github.workspace }}/.bin/repo" /usr/local/bin/repo
           chmod a+x /usr/local/bin/repo
           # Configure git identity (required by repo)
           git config --global user.email "builder@github-actions"
           git config --global user.name "GitHub Actions Builder"
           git config --global color.ui false
-          # Redirect AOSP and git-repo to USTC mirrors
+          # Redirect AOSP to USTC mirror and git-repo to Gitee mirror
           git config --global url."https://mirrors.ustc.edu.cn/aosp/".insteadOf "https://android.googlesource.com/"
-          git config --global url."https://mirrors.ustc.edu.cn/git-repo".insteadOf "https://gerrit.googlesource.com/git-repo"
+          git config --global url."https://gitee.com/oschina/repo.git".insteadOf "https://gerrit.googlesource.com/git-repo"
           git lfs install
 
       - name: Initialise repo

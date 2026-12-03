@@ -1,6 +1,12 @@
 # .github/workflows/build_lineage.yml
+# 前置条件（宿主机执行一次）：
+#   1) mkdir -p /home/as/g9350/caches && chmod 777 /home/as/g9350/caches
+#   2) cd docker && ./build-image.sh      # 构建镜像并推到 localhost:5000
+# 宿主机目录布局：
+#   /home/as/g9350/caches/lineage   源码树 + out/（增量编译）
+#   /home/as/g9350/caches/ccache    ccache
 
-name: Build LineageOS 15.1 for hero2qltechn
+name: Build LineageOS 14.1 for hero2qltechn
 
 on:
   workflow_dispatch:
@@ -8,7 +14,7 @@ on:
       manifest_branch:
         description: 'Branch of the LineageOS manifest to use (e.g., lineage-14.1)'
         required: true
-        default: 'lineage-15.1'
+        default: 'cm-14.1'
       device_branch:
         description: 'Branch of device/samsung/hero2qltechn to sync'
         required: true
@@ -21,103 +27,93 @@ on:
         description: 'Skip repo init/sync and reuse existing source & out/ for incremental build'
         required: false
         type: boolean
-        default: false
+        default: true
+
+# 同一缓存目录不能被两个构建同时使用
+concurrency:
+  group: lineage-hero2qltechn-build
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: max
-    timeout-minutes: 360
+    timeout-minutes: 720          # self-hosted 不受 360 分钟限制，首次全量编译留足时间
     container:
-      # Use an Ubuntu image with required packages pre‑installed for Android builds
-      image: ubuntu:20.04
-      options: --privileged # needed for ccache and ulimit adjustments
+      image: localhost:5000/lineage-builder:14.1   # 由 docker/build-image.sh 构建
+      options: --privileged
+      volumes:
+        - /home/as/g9350/caches:/cache   # 持久化缓存，不受 workspace 清理影响
     env:
-      # Android build environment variables (adjust if needed)
       LC_ALL: C
       USER: root
+      CACHE: /cache
+      SRC: /cache/lineage
       USE_CCACHE: 1
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_EXEC: /usr/bin/ccache
+      CCACHE_DIR: /cache/ccache
       CCACHE_MAXSIZE: 100G
+      CCACHE_COMPRESS: 1
       JACK_SERVER_VM_ARGUMENTS: "-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4g"
+      ANDROID_JACK_VM_ARGS: "-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4g"
       REPO_URL: "https://gerrit.googlesource.com/git-repo"
       HTTP_PROXY: "http://10.156.3.121:7890"
+      http_proxy: "http://10.156.3.121:7890"
+      https_proxy: "http://10.156.3.121:7890"
       HTTPS_PROXY: "http://10.156.3.121:7890"
       ALL_PROXY: "http://10.156.3.121:7890"
       NO_PROXY: "localhost,127.0.0.1,::1,10.156.3.121"
       REPO_SYNC_JOBS: "16"
       REPO_SYNC_ATTEMPTS: "5"
+      # 通过 env 传入 inputs，避免在脚本里直接插值（防注入、也更易读）
+      MANIFEST_BRANCH: ${{ inputs.manifest_branch }}
+      DEVICE_BRANCH: ${{ inputs.device_branch }}
+    defaults:
+      run:
+        shell: bash
+
     steps:
-      - name: Install required packages
-        env:
-          DEBIAN_FRONTEND: noninteractive
+      # ---------------------------------------------------------------
+      # 1. 缓存准备（软件包、repo、git 配置都已在镜像里）
+      # ---------------------------------------------------------------
+      - name: Prepare cache
         run: |
-          if command -v make >/dev/null && command -v javac >/dev/null && command -v git-lfs >/dev/null && command -v ccache >/dev/null; then
-            echo "All required packages already pre-installed in image, skipping apt-get."
-          else
-            # Use the official Ubuntu repositories through the host proxy and persist
-            # .deb archives on host workspace for fast re-runs
-            APT_CACHE="${{ github.workspace }}/.apt-cache"
-            mkdir -p "$APT_CACHE/partial"
-            printf 'Acquire::http::Proxy "%s";\nAcquire::https::Proxy "%s";\n' \
-              "$HTTP_PROXY" "$HTTPS_PROXY" > /etc/apt/apt.conf.d/99proxy
-            apt-get update && apt-get install -y \
-              -o dir::cache::archives="$APT_CACHE" \
-              -o APT::Keep-Downloaded-Packages=true \
-              bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
-              git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
-              lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libtinfo5 libsdl1.2-dev libssl-dev \
-              libwxgtk3.0-gtk3-dev libxml2 libxml2-utils lzop pngcrush rsync \
-              schedtool squashfs-tools xsltproc zip zlib1g-dev \
-              openjdk-8-jdk python3 python2 wget unzip
-          fi
-          ln -sf /usr/bin/python2 /usr/bin/python
-          # Allow TLSv1/TLSv1.1 for Android 7.1 Jack server on OpenJDK 8
-          sed -i -E 's/\bTLSv1(\.1)?,\s*//g' /etc/java-8-openjdk/security/java.security
+          set -euo pipefail
+          mkdir -p "$CACHE"/{ccache,logs} "$SRC"
+          ccache -M "$CCACHE_MAXSIZE"   # 写入 $CCACHE_DIR/ccache.conf，随缓存持久化
+          ccache -z                     # 清零统计，方便看本次命中率
 
-      - name: Set up ccache
+      # ---------------------------------------------------------------
+      # 2. 源码同步（增量）
+      # ---------------------------------------------------------------
+      - name: Reset locally patched trees before sync
+        if: ${{ !inputs.skip_sync }}
+        working-directory: /cache/lineage
         run: |
-          mkdir -p $CCACHE_DIR
-          ccache -M $CCACHE_MAXSIZE
-          ulimit -n 65536
-
-      - name: Install repo tool
-        run: |
-          mkdir -p "${{ github.workspace }}/.bin"
-          if [ ! -s "${{ github.workspace }}/.bin/repo" ]; then
-            curl -fL https://storage.googleapis.com/git-repo-downloads/repo -o "${{ github.workspace }}/.bin/repo"
-          fi
-          cp "${{ github.workspace }}/.bin/repo" /usr/local/bin/repo
-          chmod a+x /usr/local/bin/repo
-          # Configure git identity (required by repo)
-          git config --global user.email "builder@github-actions"
-          git config --global user.name "GitHub Actions Builder"
-          git config --global color.ui false
-          # Route all Git traffic through the host proxy; use upstream URLs directly.
-          git config --global http.proxy "$HTTP_PROXY"
-          git config --global https.proxy "$HTTPS_PROXY"
-          git config --global --unset-all url."https://mirrors.ustc.edu.cn/aosp/".insteadOf || true
-          git config --global --unset-all url."https://gitee.com/oschina/repo.git".insteadOf || true
-          git lfs install --skip-repo || git lfs install
+          # 之前的构建会改 BoardConfig.mk / KeyHandler.java / overlay，
+          # 工作区有未提交修改时 repo sync 可能 checkout 失败，所以先还原。
+          for d in device/samsung/hero2qltechn; do
+            if [ -d "$d/.git" ] || [ -f "$d/.git" ]; then
+              git -C "$d" reset --hard
+              git -C "$d" clean -fd
+            fi
+          done
 
       - name: Initialise repo
         if: ${{ !inputs.skip_sync }}
+        working-directory: /cache/lineage
         run: |
-          mkdir -p lineage
-          cd lineage
-          repo init -u https://github.com/LineageOS/android.git -b ${{ inputs.manifest_branch }} --no-tags --depth=1
+          repo init -u https://github.com/LineageOS/android.git -b "$MANIFEST_BRANCH" --no-tags --depth=1
 
-      # Add local_manifests for device tree and chromium-webview overrides
       - name: Add local manifest overrides
         if: ${{ !inputs.skip_sync }}
-        working-directory: lineage
+        working-directory: /cache/lineage
         run: |
           mkdir -p .repo/local_manifests
-          cat > .repo/local_manifests/hero2qltechn.xml << 'XMLEOF'
+          cat > .repo/local_manifests/hero2qltechn.xml <<XMLEOF
           <?xml version="1.0" encoding="UTF-8"?>
           <manifest>
             <remote name="hero2qltechn-gh" fetch="https://github.com/" />
-            <project name="davecotefilm/lineage_android_device_samsung_hero2qltechn" path="device/samsung/hero2qltechn" revision="${{ inputs.device_branch }}" remote="hero2qltechn-gh" />
-            <!-- Remove unused x86 chromium-webview prebuilt repos -->
+            <project name="davecotefilm/lineage_android_device_samsung_hero2qltechn" path="device/samsung/hero2qltechn" revision="${DEVICE_BRANCH}" remote="hero2qltechn-gh" />
             <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86" />
             <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86_64" />
           </manifest>
@@ -125,286 +121,264 @@ jobs:
 
       - name: Sync source code
         if: ${{ !inputs.skip_sync }}
-        working-directory: lineage
-        shell: bash
+        working-directory: /cache/lineage
         run: |
           set -euo pipefail
+          LOG=/tmp/sync.log
+          : > "$LOG"
 
-          cleanup_stale_git_locks() {
-            echo "=== Removing stale Git lock files ==="
-            find .repo -type f -name '*.lock' -print -delete 2>/dev/null || true
-          }
-
-          : > /tmp/sync.log
-          cleanup_stale_git_locks
+          cleanup_locks() { find .repo -type f -name '*.lock' -delete 2>/dev/null || true; }
+          cleanup_locks
 
           for attempt in $(seq 1 "$REPO_SYNC_ATTEMPTS"); do
-            echo "=== repo sync attempt ${attempt}/${REPO_SYNC_ATTEMPTS} (jobs=${REPO_SYNC_JOBS}) ===" | tee -a /tmp/sync.log
-            if repo sync -c -j"$REPO_SYNC_JOBS" --retry-fetches=5 --no-clone-bundle --no-tags --fail-fast 2>&1 | tee -a /tmp/sync.log; then
-              echo "=== repo sync completed ===" | tee -a /tmp/sync.log
+            echo "=== repo sync attempt ${attempt}/${REPO_SYNC_ATTEMPTS} ===" | tee -a "$LOG"
+            if repo sync -c -j"$REPO_SYNC_JOBS" --optimized-fetch --force-sync \
+                 --retry-fetches=5 --no-clone-bundle --no-tags --fail-fast 2>&1 | tee -a "$LOG"; then
               break
             else
-              sync_status=$?
+              status=${PIPESTATUS[0]}
             fi
-
             if [ "$attempt" -ge "$REPO_SYNC_ATTEMPTS" ]; then
-              echo "FATAL: repo sync failed after ${REPO_SYNC_ATTEMPTS} attempts (exit ${sync_status})" | tee -a /tmp/sync.log
-              exit "$sync_status"
+              echo "FATAL: repo sync failed after ${REPO_SYNC_ATTEMPTS} attempts (exit ${status})" | tee -a "$LOG"
+              exit "$status"
             fi
-
             delay=$((60 * attempt))
-            echo "repo sync failed (exit ${sync_status}); cleaning locks and retrying in ${delay}s..." | tee -a /tmp/sync.log
-            cleanup_stale_git_locks
+            echo "retrying in ${delay}s..." | tee -a "$LOG"
+            cleanup_locks
             sleep "$delay"
           done
 
-          # Verify critical directories exist after sync
-          echo "=== Verifying sync ==="
-          ls -d build/ build/envsetup.sh frameworks/ 2>&1 || {
-            echo "FATAL: repo sync did not fetch the full source tree."
-            echo "Top-level contents:"
-            ls -1
-            exit 1
-          }
+          ls -d build/ build/envsetup.sh frameworks/ >/dev/null || { echo "FATAL: incomplete source tree"; exit 1; }
 
       - name: Verify device tree synced
-        working-directory: lineage
+        working-directory: /cache/lineage
         run: |
-          echo "=== Checking device tree ==="
-          if [ -d device/samsung/hero2qltechn ]; then
-            echo "Device tree found:"
-            ls device/samsung/hero2qltechn/
-          else
+          if [ ! -d device/samsung/hero2qltechn ]; then
             echo "ERROR: device/samsung/hero2qltechn not found!"
-            echo "Local manifests content:"
-            cat .repo/local_manifests/hero2qltechn.xml
-            echo "Repo sync log (last 50 lines):"
-            tail -50 /tmp/sync.log
+            cat .repo/local_manifests/hero2qltechn.xml || true
+            tail -50 /tmp/sync.log 2>/dev/null || true
             exit 1
           fi
+          ls device/samsung/hero2qltechn/
 
+      # ---------------------------------------------------------------
+      # 3. 设备准备（全部幂等，可重复运行）
+      # ---------------------------------------------------------------
       - name: Enforce measured system partition size
-        working-directory: lineage
+        working-directory: /cache/lineage
         run: |
-          # The SM-G9350's system block device is 4194304000 bytes (4000 MiB),
-          # even though the generic device tree declares 5138022400 bytes.
-          # Keep repo-synced device trees from producing an OTA that writes past
-          # the real partition and fails with E1001 / updater error 7.
+          # SM-G9350 system 分区实测 4194304000 字节（4000 MiB）
           python3 - <<'PY'
           from pathlib import Path
           import re
-
           config = Path("device/samsung/hero2qltechn/BoardConfig.mk")
-          text = config.read_text()
           new = "BOARD_SYSTEMIMAGE_PARTITION_SIZE := 4194304000"
-          pattern = re.compile(r"(?m)^BOARD_SYSTEMIMAGE_PARTITION_SIZE\s*:=\s*\S+.*$")
-          updated, count = pattern.subn(new, text, count=1)
-          if count != 1:
-              raise SystemExit("failed to set BOARD_SYSTEMIMAGE_PARTITION_SIZE to 4194304000")
+          updated, n = re.subn(r"(?m)^BOARD_SYSTEMIMAGE_PARTITION_SIZE\s*:=\s*\S+.*$", new, config.read_text(), count=1)
+          if n != 1:
+              raise SystemExit("failed to set BOARD_SYSTEMIMAGE_PARTITION_SIZE")
           config.write_text(updated)
           print(new)
           PY
 
-      - name: Source build environment and lunch
-        shell: bash
-        working-directory: lineage
+      - name: Prepare kernel, vendor, dependencies and patches
+        working-directory: /cache/lineage
         run: |
+          set -euo pipefail
+
+          # 在若干候选分支中挑第一个存在的来 clone；已存在则尽力更新
+          clone_first_branch() {
+            local url=$1 dest=$2; shift 2
+            if [ -d "$dest/.git" ]; then
+              git -C "$dest" pull --ff-only >/dev/null 2>&1 || true
+              return 0
+            fi
+            local br
+            for br in "$@"; do
+              [ -n "$br" ] || continue
+              if git ls-remote --exit-code --heads "$url" "$br" >/dev/null 2>&1; then
+                echo "Cloning $url ($br) -> $dest"
+                git clone --depth=1 -b "$br" "$url" "$dest" && return 0
+              fi
+            done
+            echo "No matching branch for $url, cloning default branch"
+            git clone --depth=1 "$url" "$dest"
+          }
+
           if [ ! -f device/samsung/hero2qltechn/AndroidProducts.mk ] && [ -f device/samsung/hero2qltechn/lineage.mk ]; then
             echo 'PRODUCT_MAKEFILES := $(LOCAL_DIR)/lineage.mk' > device/samsung/hero2qltechn/AndroidProducts.mk
           fi
-          # Fetch davecotefilm's kernel source (contains lineage_hero2qltechn_defconfig)
-          if [ ! -d kernel/samsung/msm8996 ]; then
-            KERNEL_URL="https://github.com/davecotefilm/android_kernel_samsung_msm8996.git"
-            for br in "${{ inputs.device_branch }}" LineageOS-14.1 cm-14.1 lineage-15.1; do
-              if git ls-remote --heads "$KERNEL_URL" "$br" | grep -q "$br"; then
-                echo "Cloning kernel branch: $br"
-                git clone --depth=1 -b "$br" "$KERNEL_URL" kernel/samsung/msm8996
-                break
-              fi
-            done
-            if [ ! -d kernel/samsung/msm8996 ]; then
-              echo "Cloning kernel default branch"
-              git clone --depth=1 "$KERNEL_URL" kernel/samsung/msm8996
-            fi
+
+          # --- kernel ---
+          clone_first_branch https://github.com/davecotefilm/android_kernel_samsung_msm8996.git \
+            kernel/samsung/msm8996 "$DEVICE_BRANCH" LineageOS-14.1 cm-14.1 lineage-15.1
+
+          CFG_DIR=kernel/samsung/msm8996/arch/arm64/configs
+          if [ ! -f "$CFG_DIR/lineage_hero2qltechn_defconfig" ]; then
+            FOUND=$(find "$CFG_DIR" -maxdepth 1 -type f \( -name '*hero2qltechn*defconfig' -o -name '*hero2qlte*defconfig' -o -name '*hero*defconfig' \) | sort | head -n1)
+            [ -n "$FOUND" ] || { echo "ERROR: no hero* defconfig in $CFG_DIR"; exit 1; }
+            echo "Using fallback defconfig: $FOUND"
+            cp "$FOUND" "$CFG_DIR/lineage_hero2qltechn_defconfig"
           fi
-          # Ensure TARGET_KERNEL_CONFIG (lineage_hero2qltechn_defconfig) exists
-          if [ ! -f kernel/samsung/msm8996/arch/arm64/configs/lineage_hero2qltechn_defconfig ]; then
-            echo "lineage_hero2qltechn_defconfig not found, checking available configs..."
-            ls kernel/samsung/msm8996/arch/arm64/configs/ | grep -iE 'hero|msm8996' || true
-            FOUND_CFG=$(find kernel/samsung/msm8996/arch/arm64/configs -maxdepth 1 -type f \( -name '*hero2qltechn*defconfig' -o -name '*hero2qlte*defconfig' -o -name '*hero*defconfig' \) | sort | head -n1)
-            if [ -n "$FOUND_CFG" ]; then
-              echo "Using fallback defconfig: $FOUND_CFG"
-              cp "$FOUND_CFG" kernel/samsung/msm8996/arch/arm64/configs/lineage_hero2qltechn_defconfig
-            else
-              echo "ERROR: No hero* defconfig found in kernel/samsung/msm8996/arch/arm64/configs/"
-              exit 1
-            fi
-          fi
-          # Sync remaining repos from lineage.dependencies / cm.dependencies recursively + hardware/samsung
-          python3 -c '
+
+          # --- lineage.dependencies / cm.dependencies 递归 + hardware/samsung ---
+          python3 - <<'PY'
           import json, os, subprocess
-          manifest_br = "${{ inputs.manifest_branch }}"
-          queue = [
-              {"repository": "android_hardware_samsung", "target_path": "hardware/samsung"},
-          ]
-          def load_deps(base_dir):
+          manifest_br = os.environ["MANIFEST_BRANCH"]
+          queue = [{"repository": "android_hardware_samsung", "target_path": "hardware/samsung"}]
+
+          def load_deps(base):
               for fn in ("lineage.dependencies", "cm.dependencies"):
-                  p = os.path.join(base_dir, fn)
+                  p = os.path.join(base, fn)
                   if os.path.exists(p):
                       with open(p) as f:
                           queue.extend(json.load(f))
+
+          def has_branch(url, br):
+              return subprocess.run(["git", "ls-remote", "--exit-code", "--heads", url, br],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
           load_deps("device/samsung/hero2qltechn")
           seen = set()
           while queue:
               d = queue.pop(0)
-              repo = d["repository"]
               path = d["target_path"]
               if path in seen:
                   continue
               seen.add(path)
-              if os.path.exists(path):
+              if not os.path.exists(path):
+                  url = "https://github.com/LineageOS/%s.git" % d["repository"]
+                  for br in (d.get("branch"), manifest_br, "cm-14.1", "lineage-15.1"):
+                      if br and has_branch(url, br):
+                          print("Cloning %s (%s) -> %s" % (url, br, path))
+                          subprocess.check_call(["git", "clone", "--depth=1", "-b", br, url, path])
+                          break
+                  else:
+                      print("WARNING: no matching branch for %s, using default" % url)
+                      subprocess.call(["git", "clone", "--depth=1", url, path])
+              else:
                   print("Already exists: " + path)
-                  load_deps(path)
-                  continue
-              url = "https://github.com/LineageOS/" + repo + ".git"
-              cloned = False
-              for br in [d.get("branch"), manifest_br, "cm-14.1", "lineage-15.1"]:
-                  if not br:
-                      continue
-                  res = subprocess.run(["git", "ls-remote", "--heads", url, br], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                  if br.encode() in res.stdout:
-                      print("Cloning " + url + " (" + br + ") -> " + path)
-                      subprocess.check_call(["git", "clone", "--depth=1", "-b", br, url, path])
-                      cloned = True
-                      break
-              if not cloned:
-                  print("WARNING: Could not find matching branch for " + url + ", trying default branch")
-                  subprocess.call(["git", "clone", "--depth=1", url, path])
               if os.path.exists(path):
                   load_deps(path)
-          '
-          # Ensure chromium-webview arm/arm64 prebuilts are real APKs (not Git LFS pointers)
+          PY
+
+          # --- chromium-webview：确保是真实 APK 而不是 LFS 指针 ---
           for arch in arm arm64; do
             WV_DIR="external/chromium-webview/prebuilt/$arch"
             WV_APK="$WV_DIR/webview.apk"
             if [ -d "$WV_DIR" ] && ! unzip -tq "$WV_APK" >/dev/null 2>&1; then
-              echo "$WV_APK is missing or not a valid zip, attempting git lfs pull..."
               (cd "$WV_DIR" && git lfs pull) || true
             fi
             if ! unzip -tq "$WV_APK" >/dev/null 2>&1; then
-              echo "$WV_APK still invalid, cloning directly with branch fallback..."
               WV_URL="https://github.com/LineageOS/android_external_chromium-webview_prebuilt_${arch}.git"
-              for br in "${{ inputs.manifest_branch }}" cm-14.1 lineage-15.1 lineage-16.0 lineage-17.1; do
-                if git ls-remote --heads "$WV_URL" "$br" | grep -q "$br"; then
+              for br in "$MANIFEST_BRANCH" cm-14.1 lineage-15.1 lineage-16.0 lineage-17.1; do
+                if git ls-remote --exit-code --heads "$WV_URL" "$br" >/dev/null 2>&1; then
                   rm -rf "$WV_DIR"
                   git clone --depth=1 -b "$br" "$WV_URL" "$WV_DIR" || continue
                   (cd "$WV_DIR" && git lfs pull) || true
-                  if unzip -tq "$WV_APK" >/dev/null 2>&1; then
-                    echo "Successfully fetched valid $WV_APK from branch $br"
-                    break
-                  fi
+                  unzip -tq "$WV_APK" >/dev/null 2>&1 && { echo "Got valid $WV_APK from $br"; break; }
                 fi
               done
             fi
-            if ! unzip -tq "$WV_APK" >/dev/null 2>&1; then
-              echo "ERROR: $WV_APK is still not a valid zip/APK:"
-              ls -lh "$WV_APK" || true
-              head -n 5 "$WV_APK" || true
-              exit 1
-            fi
+            unzip -tq "$WV_APK" >/dev/null 2>&1 || { echo "ERROR: $WV_APK invalid"; ls -lh "$WV_APK" || true; exit 1; }
           done
-          # Fetch proprietary vendor blobs for hero2qltechn
-          if [ ! -d vendor/samsung/hero2qltechn ]; then
-            VENDOR_URL="https://github.com/pharra/android_vendor_samsung_hero2qltechn.git"
-            for br in "${{ inputs.device_branch }}" LineageOS-14.1 cm-14.1 lineage-14.1; do
-              if git ls-remote --heads "$VENDOR_URL" "$br" | grep -q "$br"; then
-                echo "Cloning vendor branch: $br"
-                git clone --depth=1 -b "$br" "$VENDOR_URL" vendor/samsung/hero2qltechn
-                break
-              fi
-            done
-            if [ ! -d vendor/samsung/hero2qltechn ]; then
-              echo "Cloning vendor default branch"
-              git clone --depth=1 "$VENDOR_URL" vendor/samsung/hero2qltechn
-            fi
-          fi
-          # Remove deprecated CM13 overlay keys absent from cm-14.1 frameworks/base
-          python3 -c '
-          import re
+
+          # --- 专有 vendor blobs ---
+          clone_first_branch https://github.com/pharra/android_vendor_samsung_hero2qltechn.git \
+            vendor/samsung/hero2qltechn "$DEVICE_BRANCH" LineageOS-14.1 cm-14.1 lineage-14.1
+
+          # --- 补丁（幂等）---
+          python3 - <<'PY'
+          import re, os
           cfg = "device/samsung/hero2qltechn/overlay/frameworks/base/core/res/res/values/config.xml"
-          with open(cfg, "r") as f:
-              text = f.read()
-          new_text = re.sub(r"[ \t]*<string name=\"config_deviceKeyHandler(?:Lib|Class)\"[^>]*>.*?</string>\n?", "", text)
-          if new_text != text:
-              with open(cfg, "w") as f:
-                  f.write(new_text)
-          '
-          # Patch KeyHandler.java for cm-14.1 DeviceKeyHandler.handleKeyEvent returning KeyEvent instead of boolean
-          python3 -c '
+          if os.path.exists(cfg):
+              text = open(cfg).read()
+              new = re.sub(r'[ \t]*<string name="config_deviceKeyHandler(?:Lib|Class)"[^>]*>.*?</string>\n?', "", text)
+              if new != text:
+                  open(cfg, "w").write(new)
+
           kh = "device/samsung/hero2qltechn/keyhandler/src/com/cyanogenmod/settings/device/KeyHandler.java"
-          with open(kh, "r") as f:
-              text = f.read()
-          if "public boolean handleKeyEvent(KeyEvent event)" in text:
-              text = text.replace(
-                  "public boolean handleKeyEvent(KeyEvent event) {",
-                  "public KeyEvent handleKeyEvent(KeyEvent event) {"
-              ).replace(
-                  "        if (!hasSetupCompleted()) {\n            return false;\n        }",
-                  "        if (!hasSetupCompleted()) {\n            return event;\n        }"
-              ).replace(
-                  "                return virtualKeysEnabled;",
-                  "                return virtualKeysEnabled ? null : event;"
-              ).replace(
-                  "                return sScreenTurnedOn &&\n                        (virtualKeysEnabled || fingerprintHomeButtonEnabled);",
-                  "                return (sScreenTurnedOn && (virtualKeysEnabled || fingerprintHomeButtonEnabled)) ? null : event;"
-              ).replace(
-                  "        return false;\n    }",
-                  "        return event;\n    }"
-              )
-              with open(kh, "w") as f:
-                  f.write(text)
-          '
+          if os.path.exists(kh):
+              text = open(kh).read()
+              if "public boolean handleKeyEvent(KeyEvent event)" in text:
+                  text = (text
+                      .replace("public boolean handleKeyEvent(KeyEvent event) {", "public KeyEvent handleKeyEvent(KeyEvent event) {")
+                      .replace("        if (!hasSetupCompleted()) {\n            return false;\n        }",
+                               "        if (!hasSetupCompleted()) {\n            return event;\n        }")
+                      .replace("                return virtualKeysEnabled;",
+                               "                return virtualKeysEnabled ? null : event;")
+                      .replace("                return sScreenTurnedOn &&\n                        (virtualKeysEnabled || fingerprintHomeButtonEnabled);",
+                               "                return (sScreenTurnedOn && (virtualKeysEnabled || fingerprintHomeButtonEnabled)) ? null : event;")
+                      .replace("        return false;\n    }", "        return event;\n    }"))
+                  open(kh, "w").write(text)
+          PY
+
+      # ---------------------------------------------------------------
+      # 4. 编译
+      # ---------------------------------------------------------------
+      - name: Build ROM (bacon)
+        working-directory: /cache/lineage
+        run: |
+          set -eo pipefail
+          ulimit -n 65536          # 必须和 make 在同一个 step 才生效
+
           source build/envsetup.sh
           lunch lineage_hero2qltechn-userdebug
 
-      - name: Build ROM (bacon)
-        shell: bash
-        working-directory: lineage
-        run: |
-          source build/envsetup.sh
-          lunch lineage_hero2qltechn-userdebug
-          # Jack refuses to start unless the home directory and its state are private.
-          # GitHub Actions containers mount /github/home with mode 705 by default.
-          JACK_HOME="${HOME:-/github/home}"
-          mkdir -p "$JACK_HOME/.jack-server"
-          chmod 700 "$JACK_HOME" "$JACK_HOME/.jack-server"
-          find "$JACK_HOME/.jack-server" -type f -exec chmod 600 {} +
-          echo "Jack home permissions:"
-          ls -ld "$JACK_HOME" "$JACK_HOME/.jack-server"
-          # Pre-start Jack server cleanly and dump log if it fails
-          prebuilts/sdk/tools/jack-admin kill-server || true
-          rm -rf /github/home/.jack-server /github/home/.jack-settings
-          prebuilts/sdk/tools/jack-admin install-server prebuilts/sdk/tools/jack-launcher.jar prebuilts/sdk/tools/jack-server-4.8.ALPHA.jar
-          mkdir -p /github/home/.jack-server/logs
-          chmod 700 "$JACK_HOME" "$JACK_HOME/.jack-server"
-          find "$JACK_HOME/.jack-server" -type f -exec chmod 600 {} +
-          if ! prebuilts/sdk/tools/jack-admin start-server; then
-            echo "=== Jack server failed to start, logs: ==="
-            cat "$JACK_HOME"/.jack-server/logs/* || true
+          # --- 校验 system 分区大小确实生效，并清理尺寸不一致的旧产物 ---
+          WANT=4194304000
+          EFFECTIVE=$(get_build_var BOARD_SYSTEMIMAGE_PARTITION_SIZE)
+          echo "Effective BOARD_SYSTEMIMAGE_PARTITION_SIZE = $EFFECTIVE"
+          if [ "$EFFECTIVE" != "$WANT" ]; then
+            echo "ERROR: expected $WANT, something overrides it:"
+            grep -rn BOARD_SYSTEMIMAGE_PARTITION_SIZE device vendor 2>/dev/null || true
             exit 1
           fi
-          CPU_COUNT=$(nproc)
-          JOBS=$((CPU_COUNT / 2))
-          if [ "$JOBS" -lt 1 ]; then
-            JOBS=1
+          PRODUCT_OUT_DIR=out/target/product/hero2qltechn
+          INFO=$PRODUCT_OUT_DIR/obj/PACKAGING/systemimage_intermediates/system_image_info.txt
+          if [ -f "$INFO" ] && ! grep -q "^system_size=$WANT$" "$INFO"; then
+            echo "Stale system image built with a different size, forcing repackage:"
+            grep '^system_size=' "$INFO" || true
+            rm -rf "$PRODUCT_OUT_DIR/system.img" \
+                   "$PRODUCT_OUT_DIR/obj/PACKAGING/systemimage_intermediates" \
+                   "$PRODUCT_OUT_DIR/obj/PACKAGING/target_files_intermediates" \
+                   "$PRODUCT_OUT_DIR"/*-target_files-*.zip \
+                   "$PRODUCT_OUT_DIR"/*-ota-*.zip \
+                   "$PRODUCT_OUT_DIR"/lineage-*.zip*
           fi
-          echo "Building with -j$JOBS (total cores: $(nproc))"
-          set -o pipefail
+
+          # Jack 仅 Android 7.1 及以下需要；若源码树里没有 jack-admin 就自动跳过
+          if [ -x prebuilts/sdk/tools/jack-admin ]; then
+            JACK_HOME="${HOME:-/github/home}"
+            prebuilts/sdk/tools/jack-admin kill-server || true
+            rm -rf "$JACK_HOME/.jack-server" "$JACK_HOME/.jack-settings"
+            prebuilts/sdk/tools/jack-admin install-server \
+              prebuilts/sdk/tools/jack-launcher.jar prebuilts/sdk/tools/jack-server-4.8.ALPHA.jar
+            mkdir -p "$JACK_HOME/.jack-server/logs"
+            chmod 700 "$JACK_HOME" "$JACK_HOME/.jack-server"
+            find "$JACK_HOME/.jack-server" -type f -exec chmod 600 {} +
+            if ! prebuilts/sdk/tools/jack-admin start-server; then
+              echo "=== Jack server failed to start ==="
+              cat "$JACK_HOME"/.jack-server/logs/* || true
+              exit 1
+            fi
+          fi
+
+          # 并行度：取 CPU 核数 与 (内存GB/2) 的较小值
+          CPUS=$(nproc)
+          MEM_GB=$(awk '/MemTotal/{print int($2/1024/1024)}' /proc/meminfo)
+          JOBS=$(( MEM_GB / 2 < CPUS ? MEM_GB / 2 : CPUS ))
+          [ "$JOBS" -ge 1 ] || JOBS=1
+          echo "Building with -j$JOBS (cores: $CPUS, mem: ${MEM_GB}G)"
+
           mka bacon -j"$JOBS" 2>&1 | tee /tmp/build.log
+
+      - name: ccache statistics
+        if: always()
+        run: ccache -s || true
 
       - name: Validate OTA system block ranges
         if: success()
-        working-directory: lineage
+        working-directory: /cache/lineage
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -416,10 +390,10 @@ jobs:
               raise SystemExit("no OTA zip found")
           for package in packages:
               with zipfile.ZipFile(package) as archive:
-                  transfer_names = [n for n in archive.namelist() if n.endswith("system.transfer.list")]
-                  if not transfer_names:
+                  names = [n for n in archive.namelist() if n.endswith("system.transfer.list")]
+                  if not names:
                       continue
-                  lines = archive.read(transfer_names[0]).decode().splitlines()
+                  lines = archive.read(names[0]).decode().splitlines()
               max_endpoint = 0
               for line in lines[4:]:
                   if not line.strip() or line.startswith((" ", "\t")):
@@ -431,16 +405,28 @@ jobs:
                   max_endpoint = max(max_endpoint, max(values[1:]))
               print("%s: max system block endpoint %d" % (package.name, max_endpoint))
               if max_endpoint > system_blocks:
-                  raise SystemExit("%s writes past the %d-block system partition" %
-                                   (package.name, system_blocks))
+                  raise SystemExit("%s writes past the %d-block system partition" % (package.name, system_blocks))
           PY
+
+      # ---------------------------------------------------------------
+      # 5. 产物
+      # ---------------------------------------------------------------
+      - name: Show SHA256 of generated zip(s)
+        if: success()
+        working-directory: /cache/lineage/out/target/product/hero2qltechn
+        run: sha256sum lineage-*.zip
 
       - name: Archive build artifacts
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: lineage-hero2qltechn-zip
-          path: lineage/out/target/product/hero2qltechn/*.zip
+          # 只上传最终刷机包，不上传体积很大的中间 *-ota-eng.*.zip
+          path: |
+            /cache/lineage/out/target/product/hero2qltechn/lineage-*.zip
+            /cache/lineage/out/target/product/hero2qltechn/lineage-*.zip.md5sum
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload build logs
         if: always()
@@ -450,9 +436,5 @@ jobs:
           path: |
             /tmp/sync.log
             /tmp/build.log
-
-      - name: Show SHA256 of generated zip(s)
-        if: success()
-        run: |
-          cd lineage/out/target/product/hero2qltechn
-          for f in *.zip; do sha256sum "$f"; done
+          if-no-files-found: ignore
+          retention-days: 7

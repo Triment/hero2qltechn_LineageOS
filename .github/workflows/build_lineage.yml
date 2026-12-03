@@ -57,8 +57,6 @@ jobs:
       ANDROID_JACK_VM_ARGS: "-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4g"
       REPO_URL: "https://gerrit.googlesource.com/git-repo"
       HTTP_PROXY: "http://10.156.3.121:7890"
-      http_proxy: "http://10.156.3.121:7890"
-      https_proxy: "http://10.156.3.121:7890"
       HTTPS_PROXY: "http://10.156.3.121:7890"
       ALL_PROXY: "http://10.156.3.121:7890"
       NO_PROXY: "localhost,127.0.0.1,::1,10.156.3.121"

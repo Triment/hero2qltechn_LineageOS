@@ -183,6 +183,28 @@ jobs:
             exit 1
           fi
 
+      - name: Enforce measured system partition size
+        working-directory: lineage
+        run: |
+          # The SM-G9350's system block device is 4194304000 bytes (4000 MiB),
+          # even though the generic device tree declares 5138022400 bytes.
+          # Keep repo-synced device trees from producing an OTA that writes past
+          # the real partition and fails with E1001 / updater error 7.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          config = Path("device/samsung/hero2qltechn/BoardConfig.mk")
+          text = config.read_text()
+          new = "BOARD_SYSTEMIMAGE_PARTITION_SIZE := 4194304000"
+          pattern = re.compile(r"(?m)^BOARD_SYSTEMIMAGE_PARTITION_SIZE\s*:=\s*\S+.*$")
+          updated, count = pattern.subn(new, text, count=1)
+          if count != 1:
+              raise SystemExit("failed to set BOARD_SYSTEMIMAGE_PARTITION_SIZE to 4194304000")
+          config.write_text(updated)
+          print(new)
+          PY
+
       - name: Source build environment and lunch
         shell: bash
         working-directory: lineage
@@ -379,6 +401,39 @@ jobs:
           echo "Building with -j$JOBS (total cores: $(nproc))"
           set -o pipefail
           mka bacon -j"$JOBS" 2>&1 | tee /tmp/build.log
+
+      - name: Validate OTA system block ranges
+        if: success()
+        working-directory: lineage
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+
+          system_blocks = 1024000
+          packages = sorted(Path("out/target/product/hero2qltechn").glob("lineage-*.zip"))
+          if not packages:
+              raise SystemExit("no OTA zip found")
+          for package in packages:
+              with zipfile.ZipFile(package) as archive:
+                  transfer_names = [n for n in archive.namelist() if n.endswith("system.transfer.list")]
+                  if not transfer_names:
+                      continue
+                  lines = archive.read(transfer_names[0]).decode().splitlines()
+              max_endpoint = 0
+              for line in lines[4:]:
+                  if not line.strip() or line.startswith((" ", "\t")):
+                      continue
+                  command, arguments = line.split(" ", 1)
+                  values = [int(v) for v in arguments.split(",")]
+                  if values[0] != len(values) - 1 or values[0] % 2:
+                      raise SystemExit("invalid %s command in %s" % (command, package.name))
+                  max_endpoint = max(max_endpoint, max(values[1:]))
+              print("%s: max system block endpoint %d" % (package.name, max_endpoint))
+              if max_endpoint > system_blocks:
+                  raise SystemExit("%s writes past the %d-block system partition" %
+                                   (package.name, system_blocks))
+          PY
 
       - name: Archive build artifacts
         if: success()
